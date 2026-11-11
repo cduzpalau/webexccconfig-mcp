@@ -44,6 +44,11 @@ export interface RegistryOperation {
   queryParams: QueryParam[];
   /** Query values sent when the caller gives none: safer than the API's own defaults. */
   sendDefaults?: Record<string, string>;
+  /**
+   * Early-access registry only: the op is new on early-access tenants, or changed there (path,
+   * params, body or response differ from stable). Absent on stable ops and unchanged ones.
+   */
+  earlyAccess?: "new" | "changed";
   /** Minimum request timeout in ms (slow ops such as flow deletes); the config value applies if higher. */
   timeoutMs?: number;
   hasBody: boolean;

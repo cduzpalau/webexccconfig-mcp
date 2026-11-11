@@ -1,6 +1,6 @@
 # webexccconfig-mcp
 
-**Version 2.3.0** · [Changelog](#changelog)
+**Version 2.4.0** · [Changelog](#changelog)
 
 > [!WARNING]
 > **Unsupported. Use at your own risk.**
@@ -35,6 +35,7 @@ are checked for stale versions, snapshot the previous state and are logged.
 - [How writes work](#how-writes-work)
 - [Flows: list, export, import, unlock, delete](#flows-list-export-import-unlock-delete)
 - [Webex people and licenses](#webex-people-and-licenses)
+- [Early-access tenants](#early-access-tenants)
 - [Audio uploads](#audio-uploads)
 - [Operation log and snapshots](#operation-log-and-snapshots)
 - [Resources](#resources)
@@ -73,6 +74,7 @@ Settings come from a YAML file plus environment variables.
    # toolsets: [routing, agent, telephony, media, data, schedule, org, digital, ai, flow, people]
    # defer_to_official: [entry-point, business-hours, dial-plan, dial-number]
    # export_dir: ~/.wxcc-ext/exports
+   # early_access: true        # the tenant is on Cisco's early-access program
    ```
    The server looks for the file in this order:
    1. `--config <path>`
@@ -441,6 +443,46 @@ token never lists or changes people in the wrong organization.
 **Search lag.** `email` and `displayName` searches use an index that can lag creates and deletes by minutes. Read
 by id when you need the current state.
 
+## Early-access tenants
+Tenants in Cisco's early-access program use the same regional API host, but some APIs differ there: new
+operations, and existing ones with extra fields or query params. Set `early_access: true` in config (or
+`WXCC_EARLY_ACCESS=1`) when you connect to such a tenant. Leave it off for every other tenant.
+
+**What changes with the toggle on.** The server uses the API definitions of Cisco's beta developer portal
+(`developer-portal-intb.ciscospark.com`) for the operations that differ, and the stable ones for everything else.
+On the 2026-11-11 snapshot that is 2 new and 47 changed operations across 13 resources, for example:
+- `entry-point` gains a PATCH, so `wxcc-ext-update` on entry points sends a PATCH instead of read, merge and PUT
+- `user` gains the view `by-ci-user-id-desktop-login`: an agent's Desktop login settings. The API answers it
+  only for the token's own user, and only if that user is a Contact Center agent; otherwise it is a 403 with
+  the reason (`User is not eligible for Desktop login`)
+- queues gain `businessHoursId`, `recordingMode` and `wrapUpSummariesTemplateId`; team and user lists take `include`
+
+Everything else works as on stable tenants: `defer_to_official`, toolsets, read-only mode and the write pipeline.
+
+**Knowing what is early access.**
+- `wxcc-ext-list-resource-types` returns `channel: "early-access"`, and for each resource lists its
+  early-access operations, e.g. `"earlyAccess": ["patch (new)", "list (changed)"]`.
+- `wxcc-ext-describe-resource` marks each such operation `earlyAccess: "new"` or `"changed"`, and gives the date
+  of the beta-portal snapshot.
+
+**Living with unstable APIs.** Early-access APIs can change without notice.
+- Writes are allowed, but the dry-run of a write that goes through an early-access operation starts with a
+  warning: `early-access API (new on early-access tenants): it can change without notice; …`.
+- Errors from early-access operations that say the request does not fit the API (400, 404, 405, 415, 422, 501)
+  end with a hint that the tenant may not have the feature yet, or that the spec moved, and how to refresh it.
+  Errors with their own reason, such as a 403, are left as they are.
+- Every operation-log line has `channel: "early-access"`, and lines for early-access operations also have
+  `earlyAccess`, so you can find them with `grep` or `jq`.
+- The dry-run, confirmation hash, stale check, snapshot and log protect every write, whichever spec it comes from.
+- When the API has moved ahead of the snapshot, refresh it (see [Development](#development)) instead of
+  working around it.
+
+**Graduation to stable.** The stable spec is the reference. When Cisco releases an early-access API to all
+tenants, the next `npm run fetch:spec` and `npm run gen:registry` drop it from the early-access overlay, and the
+generator lists it under "graduated to stable". From that release on, stable tenants have it too, with no hand
+edits. `src/registry/early-access/manifest.json` lists every operation that still differs, and its `git diff`
+shows what graduated, changed or was added in each refresh.
+
 ## Audio uploads
 `wxcc-ext-create` and `wxcc-ext-update` on `audio-file` and `agent-personal-greeting` take:
 - `file: { "path": "/local/prompt.mp3" }`: any format ffmpeg can read, or
@@ -508,18 +550,29 @@ npm run build          # compile to dist/
 npm run typecheck      # tsc --noEmit (src, tests, scripts)
 npm test               # unit tests, fetch mocked, no network
 npm run dev            # run from source with tsx
-npm run fetch:spec     # refresh apireference/openapi/*.json from developer.webex.com (-- --only flows for one)
+npm run fetch:spec     # refresh apireference/openapi/ (-- --only flows, -- --channel early-access)
 npm run gen:registry   # regenerate src/registry/ (add -- --check to verify it is up to date)
 ```
 
 **How the registry is built.**
 1. `scripts/fetch-spec.ts` snapshots the OpenAPI operation specs that developer.webex.com embeds in its API
    reference pages: `configuration.json` (Configuration), `flows.json` (Flow Orchestration → Flows) and
-   `webex-admin.json` (Webex Admin → People, Licenses, Roles, from the admin docs portal). The snapshots are
-   committed, so builds never need the network.
+   `webex-admin.json` (Webex Admin → People, Licenses, Roles, from the admin docs portal). From the beta portal
+   it takes `early-access/configuration.json` and `early-access/flows.json`. The snapshots are committed, so
+   builds never need the network.
 2. `scripts/gen-registry.ts` turns the snapshots into `src/registry/`. `scripts/registry-overrides.ts` is its
    hand-maintained input: resource keys, aliases, toolsets, naming fixes, and per-resource operation allowlists
    (the `flow` resource uses one to expose only the operations the official server lacks).
+3. The generator builds the registry twice: stable, then early access (the early-access snapshots, plus
+   `webex-admin.json`). It writes stable in full, and early access as an overlay of the resources that differ,
+   in `src/registry/early-access/`. Its report lists the operations that graduated to stable or are new in early
+   access since the last run. An early-access operation that disappears from both specs stops the generator until
+   you check it and rerun with `-- --allow-withdrawn`.
+
+Refresh both channels together, so a stable change is never mistaken for an early-access one:
+```bash
+npm run fetch:spec && npm run gen:registry
+```
 
 Never edit `src/registry/` by hand. A test fails if it drifts from the generator's output.
 
@@ -530,6 +583,8 @@ WXCC_LIVE=1 WXCC_SANDBOX_ORG_IDS=<sandbox org id> npm run test:live
 ```
 They refuse to run unless the configured org id is in `WXCC_SANDBOX_ORG_IDS`. Test people get throwaway email
 addresses from [throwawaymail.app](https://throwawaymail.app/for-agents), so activation emails go nowhere real.
+For an early-access sandbox, add `WXCC_EARLY_ACCESS=1` and list the org in `WXCC_EA_SANDBOX_ORG_IDS` as well. Every
+test then runs on the early-access registry, plus a check of the early-access operations.
 
 Design notes are in `docs/architecture.md`; the build history and the API findings are in `docs/refactor-plan.md`.
 
@@ -556,6 +611,22 @@ Design notes are in `docs/architecture.md`; the build history and the API findin
 | A person you just created or deleted is missing from (or still in) a search | The People search index lags; read by id. |
 
 ## Changelog
+
+### 2.4.0 (2026-11-11)
+**Added**
+- **`early_access` config setting** (and `WXCC_EARLY_ACCESS`): for tenants in Cisco's early-access program, the
+  server uses the beta portal's definitions for the operations that differ there (2 new, 47 changed on the first
+  snapshot). See [Early-access tenants](#early-access-tenants).
+- **Early-access markers:** `channel` and `earlyAccess` in `list-resource-types` and `describe-resource`, a
+  dry-run warning on writes through early-access operations, a hint on their errors, and `channel` /
+  `earlyAccess` fields in the operation log.
+- **Graduation tracking:** `src/registry/early-access/manifest.json`, and a generator report of what graduated to
+  stable or is new in early access since the last run.
+- **Live tests** on early-access sandboxes (`WXCC_EARLY_ACCESS=1`, `WXCC_EA_SANDBOX_ORG_IDS`).
+
+**Changed**
+- **`npm run fetch:spec`** also snapshots the beta portal, and takes `--channel stable|early-access`.
+- **`describe-resource`** reads schemas for the configured channel.
 
 ### 2.3.0 (2026-11-03)
 **Added**

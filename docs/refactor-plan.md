@@ -446,6 +446,45 @@ licenses change through the person's `licenses` field.
 operations; the read-write tool list is 8,172 bytes (under 8 KB); the live suite passes 11 of 11 on the eu2
 sandbox, and the people test passed twice more on its own.
 
+## i. v2.4: early-access tenants
+Request: a config toggle for tenants with early-access features and their own API definitions; a way to cope
+with unstable early-access APIs; and a path to graduate them to stable.
+
+**Findings (2026-11-11):**
+- The beta portal `developer-portal-intb.ciscospark.com` embeds specs like developer.webex.com and publishes the
+  **full** spec. Configuration has 319 operations on both portals:
+  - 2 only on early access: `PATCH /entry-point/{id}`, `GET /v2/user/by-ci-user-id/{id}/desktop-login`
+  - 2 only on stable: `bulk-export`, which is excluded anyway
+- Compared without prose: 20 ops with different params, 24 with different bodies and 49 with different responses.
+  Another 27 differ in text only. Flows are identical.
+- The stable snapshots were refreshed the same day and had not changed since 2026-11-02, so the differences are
+  early access, not stable drift.
+- Generated overlay: 13 resources; 2 new, 47 changed, 0 removed operations. Examples:
+  - queue create: `businessHoursId`, `recordingMode`, `wrapUpSummariesTemplateId`
+  - entry point get: logo and channel fields
+  - team and user list: `include`
+- The sandbox in `.env` (eu1) is an early-access tenant. Tested there through the tools:
+  - **Entry-point PATCH:** the dry-run shows `(PATCH)` and the early-access warning; the apply returned 200 and
+    changed only the description, then was restored. The log lines carry `channel` and `earlyAccess: "new"`.
+  - **Queues:** reads return the early-access fields `recordingMode` and `wrapUpSummariesTemplateId`.
+  - **Team list:** `include=userIds` is accepted; this tenant returns `userIds` with or without it.
+  - **`user` view `by-ci-user-id-desktop-login`:** exists, but answers only for the token's own user and only if
+    that user is an agent: "Desktop login configuration can only be requested for the authenticated user", and
+    for the non-agent admin "User is not eligible for Desktop login" (both 403). A success needs an agent's
+    token.
+  - Because of those 403s, the early-access error hint is limited to 400, 404, 405, 415, 422 and 501: errors
+    with their own reason are left alone.
+
+**Decisions:** same host; the beta portal is the source; writes stay allowed with the toggle on, with a dry-run
+warning. The hand-written selector is `src/registry-select.ts`: the generator owns `src/registry/` and deletes
+files it did not write.
+
+**Result:** typecheck clean; `npm test` passes 249 tests; `gen:registry -- --check` up to date; the read-write
+tool list is still 8,172 bytes, because the markers appear only in results.
+- Live suite on the eu1 sandbox: 12 of 12 in stable mode, and 12 of 12 with `WXCC_EARLY_ACCESS=1`.
+- With nothing deferred, it also passes 12 of 12; the early-access check applies an entry-point PATCH, restores
+  it, and checks that the desktop-login view exists.
+
 ## e. Open questions
 None at the moment. Anything new found during a phase gets added here.
 

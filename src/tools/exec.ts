@@ -7,6 +7,7 @@ import type { CallToolResult, ServerNotification, ServerRequest } from "@modelco
 import { isWebexPath, WxccApiError, WxccClientError, type ApiResponse, type QueryValue, type WxccClient } from "../client.js";
 import type { AppConfig } from "../config.js";
 import type { QueryParam, RegistryEntry, RegistryOperation } from "../registry-types.js";
+import type { SchemaLoaders } from "../registry-select.js";
 import type { PendingPlans } from "../write/confirm.js";
 import type { FileProcessor } from "../write/files.js";
 import type { LogPhase, OperationLog } from "../write/oplog.js";
@@ -17,6 +18,10 @@ export interface ToolContext {
   config: AppConfig;
   client: WxccClient;
   catalog: Catalog;
+  /** Full schemas for describe_resource, for the config's channel. */
+  schemas: SchemaLoaders;
+  /** Early-access spec snapshot date (early_access: true only). */
+  earlyAccessSpecDate?: string;
   oplog: OperationLog;
   snapshots: SnapshotStore;
   pending: PendingPlans;
@@ -221,6 +226,7 @@ export async function callApi(ctx: ToolContext, spec: CallSpec): Promise<ApiResp
     op: opLabel(op),
     method: op.method,
     path,
+    ...(op.earlyAccess ? { earlyAccess: op.earlyAccess } : {}),
     ...spec.log,
   } as const;
   try {
@@ -250,8 +256,41 @@ export async function callApi(ctx: ToolContext, spec: CallSpec): Promise<ApiResp
       durationMs: Date.now() - started,
       error: (err as Error).message,
     });
+    if (op.earlyAccess && err instanceof WxccApiError) throw withEarlyAccessHint(err);
     throw err;
   }
+}
+
+/** Dry-run warning for writes through an op that is new or changed on early-access tenants. */
+export function earlyAccessWarning(status: "new" | "changed"): string {
+  return (
+    `early-access API (${status} on early-access tenants): it can change without notice; ` +
+    "review the request against describe-resource"
+  );
+}
+
+export const EARLY_ACCESS_HINT =
+  "(early-access API: the tenant may not have this feature yet, or the spec moved; refresh with " +
+  "npm run fetch:spec -- --channel early-access)";
+
+/**
+ * Statuses that say the request does not fit the API (unknown path, field or method), which is
+ * what a moved early-access definition looks like. A 403 or 409 carries its own clear reason
+ * (e.g. "User is not eligible for Desktop login"), so it gets no hint.
+ */
+const SPEC_MISMATCH = new Set([400, 404, 405, 415, 422, 501]);
+
+/** Same error, with a hint that the early-access definition may be the cause. */
+function withEarlyAccessHint(err: WxccApiError): WxccApiError {
+  if (!SPEC_MISMATCH.has(err.status)) return err;
+  return new WxccApiError(`${err.message} ${EARLY_ACCESS_HINT}`, {
+    status: err.status,
+    trackingId: err.trackingId,
+    key: err.key,
+    references: err.references,
+    referencedEntities: err.referencedEntities,
+    retryAfterSeconds: err.retryAfterSeconds,
+  });
 }
 
 /** Errors that already went to the operation log via callApi. */

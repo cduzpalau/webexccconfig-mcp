@@ -5,7 +5,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { TOOLSETS } from "../config.js";
-import { SCHEMA_LOADERS } from "../registry/index.js";
 import type { QueryParam, RegistryEntry, RegistryOperation } from "../registry-types.js";
 import { saveJson } from "../write/jsonfile.js";
 import { actionNames, findOp, ToolError, viewNames } from "./catalog.js";
@@ -49,7 +48,13 @@ function summarise(entry: RegistryEntry) {
     ...(entry.singleton ? { singleton: true } : {}),
     ...(entry.parent ? { parent: entry.parent.resource } : {}),
     ...(entry.aliases.length ? { aliases: entry.aliases } : {}),
+    ...(earlyAccessOps(entry).length ? { earlyAccess: earlyAccessOps(entry) } : {}),
   };
+}
+
+/** Ops that are new or changed on early-access tenants, e.g. ["patch (new)", "list (changed)"]. */
+function earlyAccessOps(entry: RegistryEntry): string[] {
+  return entry.operations.filter((o) => o.earlyAccess).map((o) => `${opLabel(o)} (${o.earlyAccess})`);
 }
 
 function describeParam(p: QueryParam): string {
@@ -66,6 +71,7 @@ function describeOp(op: RegistryOperation) {
     ...(op.queryParams.length ? { query: op.queryParams.map(describeParam) } : {}),
     ...(op.sendDefaults ? { sends: op.sendDefaults } : {}),
     ...(op.hasBody ? { body: op.bodyEncoding } : {}),
+    ...(op.earlyAccess ? { earlyAccess: op.earlyAccess } : {}),
   };
 }
 
@@ -97,7 +103,11 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
     handler(ctx, "wxcc-ext-list-resource-types", async ({ toolset }: { toolset?: string }) => {
       const resources = ctx.catalog.visible().filter((e) => !toolset || e.toolset === toolset);
       ctx.oplog.record({ tool: "wxcc-ext-list-resource-types", phase: "local", status: "ok" });
-      return jsonResult({ mode: ctx.config.mode, resources: resources.map(summarise) });
+      return jsonResult({
+        mode: ctx.config.mode,
+        ...(ctx.config.earlyAccess ? { channel: "early-access" } : {}),
+        resources: resources.map(summarise),
+      });
     }),
   );
 
@@ -115,7 +125,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
     },
     handler(ctx, "wxcc-ext-describe-resource", async (args: { resource: string; operation?: string }) => {
       const entry = ctx.catalog.resolve(args.resource);
-      const { default: doc } = await SCHEMA_LOADERS[entry.key]!();
+      const { default: doc } = await ctx.schemas[entry.key]!();
       const budget = Math.floor(ctx.config.maxResponseChars * 0.8);
 
       const summary = {
@@ -130,6 +140,9 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
         requiredOnCreate: entry.requiredOnCreate,
         readOnlyFields: entry.readOnlyFields,
         operations: entry.operations.map(describeOp),
+        ...(ctx.earlyAccessSpecDate
+          ? { earlyAccessSpec: `early-access definitions from the beta portal, ${ctx.earlyAccessSpecDate}` }
+          : {}),
         usage:
           "list/get take view for views; parentId for child resources; params for other path params; " +
           "query for extra query params. get with saveTo writes the full response to a local JSON file. " +

@@ -44,6 +44,10 @@ defer_to_official: []
 # Tool responses above this size are trimmed with a hint to use page/pageSize/attributes.
 # max_response_chars: 50000
 
+# The tenant is in Cisco's early-access program: use the beta portal's definitions for the APIs that differ
+# there. Off by default. Early-access APIs can change without notice; writes through them warn in the dry-run.
+# early_access: false
+
 # Audio uploads: provided files and `say` output are converted with ffmpeg.
 # audio:
 #   voice: Samantha

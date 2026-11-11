@@ -4,6 +4,12 @@
  *
  *   npm run gen:registry             write src/registry/
  *   npm run gen:registry -- --check  exit 1 if src/registry/ is out of date
+ *
+ * Two registries are built: stable (apireference/openapi/*.json) and early access (the
+ * early-access/ snapshots, plus stable sections that have no early-access twin). Stable is written
+ * in full; early access only as an overlay of the resources that differ (src/registry/early-access/),
+ * with a manifest of every new, changed and removed operation. An operation graduates when the
+ * stable spec catches up: it then drops out of the overlay on the next generation.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -16,7 +22,7 @@ import type {
   ResourceSchemaDoc,
   UpdateSemantics,
 } from "../src/registry-types.js";
-import { SECTIONS, specFile, type SpecFile, type SpecOperation } from "./fetch-spec.js";
+import { channelOf, SECTIONS, specFile, type Channel, type SpecFile, type SpecOperation } from "./fetch-spec.js";
 import { ALWAYS_READ_ONLY, FIXED_PATH_PARAMS, RESOURCES, type ResourceOverride } from "./registry-overrides.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -459,6 +465,34 @@ export function render(result: BuildResult): Map<string, string> {
   return files;
 }
 
+/** Renders the early-access overlay under early-access/, relative to src/registry/. */
+export function renderOverlay(overlay: Overlay, fetchedAt: string): Map<string, string> {
+  const files = new Map<string, string>();
+  const loaders = overlay.entries
+    .map((e) => `  ${JSON.stringify(e.key)}: () => import(${JSON.stringify(`./schemas/${e.key}.js`)}),`)
+    .join("\n");
+  files.set(
+    "early-access/index.ts",
+    `${HEADER}import type { RegistryEntry, ResourceSchemaDoc } from "../../registry-types.js";\n\n` +
+      `/** Date of the early-access spec snapshot. */\n` +
+      `export const EARLY_ACCESS_SPEC_DATE = ${JSON.stringify(fetchedAt)};\n\n` +
+      `/** Early-access versions of resources that differ from stable (ops tagged earlyAccess). */\n` +
+      `export const RESOURCES_EA: readonly RegistryEntry[] = ${JSON.stringify(overlay.entries, null, 2)};\n\n` +
+      `/** Stable resources that early-access tenants do not have. */\n` +
+      `export const REMOVED_EA: readonly string[] = ${JSON.stringify(overlay.removed)};\n\n` +
+      `export const SCHEMA_LOADERS_EA: Record<string, () => Promise<{ default: ResourceSchemaDoc }>> = {\n${loaders}\n};\n`,
+  );
+  files.set("early-access/manifest.json", JSON.stringify(overlay.manifest, null, 1) + "\n");
+  for (const [key, doc] of Object.entries(overlay.schemas)) {
+    files.set(
+      `early-access/schemas/${key}.ts`,
+      `${HEADER}import type { ResourceSchemaDoc } from "../../../registry-types.js";\n\n` +
+        `const doc: ResourceSchemaDoc = ${JSON.stringify(doc, null, 2)};\n\nexport default doc;\n`,
+    );
+  }
+  return files;
+}
+
 function listExisting(dir: string): string[] {
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true, recursive: true })
@@ -477,12 +511,117 @@ export function diffAgainstDisk(files: Map<string, string>, dir = REGISTRY_DIR):
   return stale.sort(cmp);
 }
 
-/** Loads one snapshot, or all of them (one per fetch-spec section) merged into one. */
-export function loadSpec(path?: string): SpecFile {
+/**
+ * Loads one snapshot, or all of one channel merged into one. Early access uses each section's
+ * early-access snapshot where there is one, and the stable snapshot otherwise (webex-admin).
+ */
+export function loadSpec(path?: string, channel: Channel = "stable"): SpecFile {
   if (path) return JSON.parse(readFileSync(path, "utf8")) as SpecFile;
+  const stable = SECTIONS.filter((s) => channelOf(s) === "stable");
   return mergeSpecs(
-    SECTIONS.map((s) => withBasePath(JSON.parse(readFileSync(specFile(s.name), "utf8")) as SpecFile, s.basePath)),
+    stable.map((s) => {
+      const twin = channel === "early-access" && SECTIONS.find((e) => e.name === s.name && channelOf(e) === "early-access");
+      const file = twin ? specFile(s.name, "early-access") : specFile(s.name);
+      return withBasePath(JSON.parse(readFileSync(file, "utf8")) as SpecFile, s.basePath);
+    }),
   );
+}
+
+export type EarlyAccessStatus = "new" | "changed" | "removed";
+
+/** One manifest row: how an operation (or a whole resource, op "*") differs on early-access tenants. */
+export interface ManifestRow {
+  resource: string;
+  op: string;
+  status: EarlyAccessStatus;
+  source: string;
+}
+
+export interface Overlay {
+  /** Early-access versions of resources that differ from stable, or exist only there. */
+  entries: RegistryEntry[];
+  /** Stable resources early-access tenants do not have. */
+  removed: string[];
+  schemas: Record<string, ResourceSchemaDoc>;
+  manifest: ManifestRow[];
+}
+
+const TEXT_KEYS = new Set(["description", "summary", "title", "example", "examples", "displayName"]);
+
+/** JSON without prose: wording changes on the beta portal are not API changes. */
+function shape(value: unknown): string {
+  return JSON.stringify(value, (k, v) => (TEXT_KEYS.has(k) ? undefined : v));
+}
+
+const opKey = (o: RegistryOperation) => (o.name ? `${o.kind}:${o.name}` : o.kind);
+
+/**
+ * Compares the early-access registry with stable, ignoring prose. Ops of an early-access entry are
+ * tagged `earlyAccess: "new"` (no stable op of that kind/name) or `"changed"` (path, params, body
+ * or response schema differ); unchanged ops of a changed resource stay untagged.
+ */
+export function buildOverlay(stable: BuildResult, early: BuildResult): Overlay {
+  const stableByKey = new Map(stable.entries.map((e) => [e.key, e]));
+  const earlyKeys = new Set(early.entries.map((e) => e.key));
+  const overlay: Overlay = { entries: [], removed: [], schemas: {}, manifest: [] };
+
+  for (const entry of early.entries) {
+    const base = stableByKey.get(entry.key);
+    const doc = early.schemas[entry.key]!;
+    const baseDoc = base ? stable.schemas[entry.key] : undefined;
+    let differs = !base;
+    const ops = entry.operations.map((op) => {
+      const key = opKey(op);
+      const before = base?.operations.find((o) => opKey(o) === key);
+      let status: "new" | "changed" | undefined;
+      if (!before) status = "new";
+      else if (shape(op) !== shape(before) || shape(doc.operations[key]) !== shape(baseDoc?.operations[key])) status = "changed";
+      if (!status) return op;
+      differs = true;
+      overlay.manifest.push({ resource: entry.key, op: key, status, source: op.source });
+      return { ...op, earlyAccess: status };
+    });
+    for (const before of base?.operations ?? []) {
+      if (!entry.operations.some((o) => opKey(o) === opKey(before))) {
+        differs = true;
+        overlay.manifest.push({ resource: entry.key, op: opKey(before), status: "removed", source: before.source });
+      }
+    }
+    const { operations: _a, ...meta } = entry;
+    const { operations: _b, ...baseMeta } = base ?? { operations: [] };
+    if (base && shape(meta) !== shape(baseMeta)) differs = true;
+    if (!differs) continue;
+    overlay.entries.push({ ...entry, operations: ops });
+    overlay.schemas[entry.key] = doc;
+  }
+  for (const e of stable.entries) {
+    if (earlyKeys.has(e.key)) continue;
+    overlay.removed.push(e.key);
+    overlay.manifest.push({ resource: e.key, op: "*", status: "removed", source: "" });
+  }
+  overlay.manifest.sort((a, b) => cmp(a.resource, b.resource) || cmp(a.op, b.op));
+  overlay.removed.sort(cmp);
+  return overlay;
+}
+
+/** Compares two manifests: what graduated (or was withdrawn) and what is new since the last run. */
+export function compareManifests(
+  prev: ManifestRow[],
+  next: ManifestRow[],
+  stable: BuildResult,
+): { graduated: ManifestRow[]; withdrawn: ManifestRow[]; added: ManifestRow[] } {
+  const id = (r: ManifestRow) => `${r.resource} ${r.op} ${r.status}`;
+  const nextIds = new Set(next.map(id));
+  const prevIds = new Set(prev.map(id));
+  const inStable = (r: ManifestRow) => stable.entries.some((e) => e.key === r.resource && e.operations.some((o) => opKey(o) === r.op));
+  const gone = prev.filter((r) => !nextIds.has(id(r)) && r.status !== "removed");
+  return {
+    // Left the overlay and stable now has it: released to every tenant.
+    graduated: gone.filter(inStable),
+    // A new early-access op that neither channel has any more: the feature was withdrawn.
+    withdrawn: gone.filter((r) => r.status === "new" && !inStable(r) && !next.some((n) => n.resource === r.resource && n.op === r.op)),
+    added: next.filter((r) => !prevIds.has(id(r))),
+  };
 }
 
 /** Prefixes every operation path (and key) with the section's basePath, e.g. /people → /v1/people. */
@@ -516,10 +655,21 @@ export function mergeSpecs(specs: SpecFile[]): SpecFile {
   return merged;
 }
 
+/** Builds both registries from the committed snapshots and renders every file of src/registry/. */
+export function generate(): { result: BuildResult; overlay: Overlay; eaDate: string; files: Map<string, string> } {
+  const result = buildRegistry(loadSpec());
+  const overlay = buildOverlay(result, buildRegistry(loadSpec(undefined, "early-access")));
+  const eaDate = (JSON.parse(readFileSync(specFile("configuration", "early-access"), "utf8")) as SpecFile)._source.fetchedAt;
+  return { result, overlay, eaDate, files: new Map([...render(result), ...renderOverlay(overlay, eaDate)]) };
+}
+
 function main(): void {
   const check = process.argv.includes("--check");
-  const result = buildRegistry(loadSpec());
-  const files = render(result);
+  const allowWithdrawn = process.argv.includes("--allow-withdrawn");
+  const { result, overlay, eaDate, files } = generate();
+  const manifestPath = join(REGISTRY_DIR, "early-access", "manifest.json");
+  const prevManifest = existsSync(manifestPath) ? (JSON.parse(readFileSync(manifestPath, "utf8")) as ManifestRow[]) : [];
+  const changes = compareManifests(prevManifest, overlay.manifest, result);
   const stale = diffAgainstDisk(files);
   if (check) {
     if (stale.length) {
@@ -528,6 +678,13 @@ function main(): void {
     }
     console.log("src/registry is up to date");
     return;
+  }
+  if (changes.withdrawn.length && !allowWithdrawn) {
+    console.error(
+      `early-access operations withdrawn (in neither spec any more):\n  ${changes.withdrawn.map((r) => `${r.resource} ${r.op}`).join("\n  ")}` +
+        "\ncheck the beta portal, then rerun with -- --allow-withdrawn to drop them",
+    );
+    process.exit(1);
   }
   for (const rel of listExisting(REGISTRY_DIR)) if (!files.has(rel)) rmSync(join(REGISTRY_DIR, rel));
   for (const [rel, content] of files) {
@@ -542,6 +699,15 @@ function main(): void {
       `\n  superseded by a newer version: ${result.report.superseded.length}` +
       `\n  excluded (never exposed): ${result.report.excluded.length ? result.report.excluded.join(", ") : "none"}` +
       (result.report.emptyResources.length ? `\n  resources with no live ops: ${result.report.emptyResources.join(", ")}` : ""),
+  );
+  const count = (status: EarlyAccessStatus) => overlay.manifest.filter((r) => r.status === status).length;
+  const list = (rows: ManifestRow[]) => rows.map((r) => `${r.resource} ${r.op} (${r.status})`).join(", ") || "none";
+  console.log(
+    `early access (spec ${eaDate}): ${overlay.entries.length} resources differ; ` +
+      `${count("new")} new, ${count("changed")} changed, ${count("removed")} removed operations` +
+      `\n  graduated to stable since the last generation: ${list(changes.graduated)}` +
+      `\n  new in early access since the last generation: ${list(changes.added)}` +
+      (changes.withdrawn.length ? `\n  withdrawn (dropped): ${list(changes.withdrawn)}` : ""),
   );
 }
 

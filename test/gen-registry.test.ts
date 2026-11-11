@@ -4,6 +4,7 @@ import {
   classify,
   cleanText,
   diffAgainstDisk,
+  generate,
   loadSpec,
   matchResource,
   mergeSpecs,
@@ -330,7 +331,7 @@ describe("Webex API sections", () => {
 
 describe("committed registry", () => {
   it("matches what the generator produces from the committed spec (run npm run gen:registry)", () => {
-    expect(diffAgainstDisk(render(buildRegistry(loadSpec())))).toEqual([]);
+    expect(diffAgainstDisk(generate().files)).toEqual([]);
   });
 
   it("has unique keys and aliases, valid toolsets and parents, and a schema loader per resource", () => {

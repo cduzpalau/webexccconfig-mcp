@@ -8,9 +8,12 @@
  *   configuration.json  "Webex Contact Center: Configuration" (all groups)
  *   flows.json          "Webex Contact Center: Flow Orchestration" → "Flow Orchestration: Flows"
  *   webex-admin.json    "API Reference (Admin)" → "Webex Admin: All APIs" → People, Licenses, Roles
+ * and, from the early-access (beta) portal, apireference/openapi/early-access/configuration.json
+ * and flows.json: the same sections as early-access tenants see them.
  *
- * Manual, needs network: `npm run fetch:spec [-- [--only <name>] [<page url>]]`; a page url needs
- * --only. The page content is untrusted: it is only JSON-parsed and validated, never evaluated.
+ * Manual, needs network:
+ *   npm run fetch:spec [-- [--only <name>] [--channel stable|early-access] [<page url>]]
+ * A page url needs --only (and --channel when the name exists on both). The page content is untrusted: it is only JSON-parsed and validated, never evaluated.
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -22,6 +25,13 @@ export const SPEC_DIR = join(ROOT, "apireference", "openapi");
 const CONTACT_CENTER_URL =
   "https://developer.webex.com/webex-contact-center/docs/api/v1/desktop-layout/update-specific-desktop-layout-by-id";
 const CONTACT_CENTER_REFERENCE = "API Reference (Contact Center)";
+/** The beta developer portal: Contact Center APIs as early-access tenants see them. */
+const EARLY_ACCESS_URL =
+  "https://developer-portal-intb.ciscospark.com/webex-contact-center/docs/api/v1/entry-point/create-a-new-entry-point";
+/** Portals whose pages may be fetched (the page content is untrusted either way). */
+const PORTALS = ["https://developer.webex.com/", "https://developer-portal-intb.ciscospark.com/"];
+
+export type Channel = "stable" | "early-access";
 
 export interface SectionSpec {
   /** Short name, also the file name: apireference/openapi/<name>.json. */
@@ -43,9 +53,11 @@ export interface SectionSpec {
    * `/people` for what is served at `https://webexapis.com/v1/people`.
    */
   basePath?: string;
+  /** "early-access": a snapshot of the beta portal, under apireference/openapi/early-access/. */
+  channel?: "early-access";
 }
 
-export const SECTIONS: SectionSpec[] = [
+const STABLE_SECTIONS: SectionSpec[] = [
   {
     name: "configuration",
     pageUrl: CONTACT_CENTER_URL,
@@ -75,7 +87,22 @@ export const SECTIONS: SectionSpec[] = [
   },
 ];
 
-export const specFile = (name: string) => join(SPEC_DIR, `${name}.json`);
+/**
+ * Early-access twins of the Contact Center sections. The beta portal publishes the full spec, not a
+ * delta; the generator works out what differs. People, licenses and roles have no early-access twin.
+ */
+const EARLY_ACCESS_SECTIONS: SectionSpec[] = STABLE_SECTIONS.filter((s) => s.name !== "webex-admin").map((s) => ({
+  ...s,
+  pageUrl: EARLY_ACCESS_URL,
+  channel: "early-access",
+}));
+
+export const SECTIONS: SectionSpec[] = [...STABLE_SECTIONS, ...EARLY_ACCESS_SECTIONS];
+
+export const channelOf = (s: SectionSpec): Channel => s.channel ?? "stable";
+
+export const specFile = (name: string, channel: Channel = "stable") =>
+  channel === "early-access" ? join(SPEC_DIR, "early-access", `${name}.json`) : join(SPEC_DIR, `${name}.json`);
 
 const parameterSchema = z
   .object({
@@ -276,7 +303,9 @@ export function buildSpecFile(state: unknown, section: SectionSpec, url: string,
     _source: {
       url,
       fetchedAt,
-      section: section.groups ? `${section.title} → ${section.groups.join(", ")}` : section.title,
+      section:
+        (section.groups ? `${section.title} → ${section.groups.join(", ")}` : section.title) +
+        (section.channel ? ` (${section.channel})` : ""),
       operationCount: Object.keys(operations).length,
     },
     apis: collected.apis,
@@ -289,8 +318,15 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const onlyAt = args.indexOf("--only");
   const only = onlyAt >= 0 ? args.splice(onlyAt, 2)[1] : undefined;
-  const sections = only ? SECTIONS.filter((s) => s.name === only) : SECTIONS;
-  if (!sections.length) throw new Error(`unknown section "${only}" (sections: ${SECTIONS.map((s) => s.name).join(", ")})`);
+  const channelAt = args.indexOf("--channel");
+  const channel = channelAt >= 0 ? args.splice(channelAt, 2)[1] : undefined;
+  if (channel !== undefined && channel !== "stable" && channel !== "early-access") {
+    throw new Error(`unknown channel "${channel}" (channels: stable, early-access)`);
+  }
+  const sections = SECTIONS.filter((s) => (!only || s.name === only) && (!channel || channelOf(s) === channel));
+  if (!sections.length) {
+    throw new Error(`no section matches (sections: ${[...new Set(SECTIONS.map((s) => s.name))].join(", ")})`);
+  }
   const urlOverride = args[0];
   if (urlOverride && new Set(sections.map((s) => s.pageUrl)).size > 1) {
     throw new Error("a page url applies to one portal: combine it with --only <section>");
@@ -300,7 +336,7 @@ async function main(): Promise<void> {
 
   for (const section of sections) {
     const url = urlOverride ?? section.pageUrl;
-    if (!url.startsWith("https://developer.webex.com/")) throw new Error("only developer.webex.com pages are supported");
+    if (!PORTALS.some((p) => url.startsWith(p))) throw new Error(`only pages on ${PORTALS.join(" or ")} are supported`);
     let state = pages.get(url);
     if (state === undefined) {
       const res = await fetch(url, { headers: { Accept: "text/html" }, signal: AbortSignal.timeout(120_000) });
@@ -308,7 +344,7 @@ async function main(): Promise<void> {
       state = extractInitialState(await res.text());
       pages.set(url, state);
     }
-    const file = specFile(section.name);
+    const file = specFile(section.name, channelOf(section));
     const next = buildSpecFile(state, section, url, fetchedAt);
     const prev = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as SpecFile) : undefined;
     mkdirSync(dirname(file), { recursive: true });

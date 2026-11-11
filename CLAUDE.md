@@ -28,7 +28,9 @@ Design details: see docs/architecture.md. Current work plan: see docs/refactor-p
 - src/auth.ts            token provider interface (personal token now, OAuth later)
 - src/client.ts          the only place that calls the Webex CC and Webex REST APIs (/v1/… paths go to
                          webexapis.com: people, licenses, roles)
-- src/registry/          GENERATED resource registry. Do not hand-edit; run `npm run gen:registry`
+- src/registry/          GENERATED resource registry. Do not hand-edit; run `npm run gen:registry`.
+                         early-access/ is the overlay for early-access tenants (+ manifest.json)
+- src/registry-select.ts picks stable or stable + early-access overlay (config early_access)
 - src/registry-types.ts  hand-written types for the generated registry
 - src/tools/             the generic tools (list_resource_types, describe_resource, list, get,
                          create, update, delete, bulk, action); delete.ts holds the shared delete
@@ -37,7 +39,8 @@ Design details: see docs/architecture.md. Current work plan: see docs/refactor-p
 - src/write/             snapshot, merge, diff, operation log, audio conversion, local JSON files
                          (saveTo / bodyFile; never overwrite)
 - scripts/fetch-spec.ts  snapshots the OpenAPI embedded in developer.webex.com into
-                         apireference/openapi/configuration.json, flows.json and webex-admin.json
+                         apireference/openapi/configuration.json, flows.json and webex-admin.json,
+                         and from the beta portal early-access/configuration.json and flows.json
                          (manual, needs network)
 - scripts/gen-registry.ts  builds src/registry from apireference/openapi/*.json (offline)
 - scripts/registry-overrides.ts  hand-maintained generator input (keys, aliases, toolsets, quirks)
@@ -50,7 +53,8 @@ Design details: see docs/architecture.md. Current work plan: see docs/refactor-p
 - npm test               unit tests (no network)
 - npm run test:live      opt-in smoke tests against a SANDBOX tenant only:
                          WXCC_LIVE=1 WXCC_SANDBOX_ORG_IDS=<org id> npm run test:live
-- npm run fetch:spec     refresh apireference/openapi/ from developer.webex.com (-- --only flows)
+- npm run fetch:spec     refresh apireference/openapi/ from the developer portals
+                         (-- --only flows, -- --channel early-access); refresh both channels together
 - npm run gen:registry   regenerate the registry from apireference/openapi/
 
 ## Conventions

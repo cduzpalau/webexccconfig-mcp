@@ -26,6 +26,7 @@ import {
   label,
   opLabel,
   readCurrent,
+  earlyAccessWarning,
   shapeResult,
   withoutVolatile,
   stripLinks,
@@ -99,6 +100,7 @@ async function execute(ctx: ToolContext, plan: Plan, confirm: string | undefined
   const base = baseOf(plan);
   const path = new URL(ctx.client.buildUrl(plan.op.path, plan.pathParams, plan.query)).pathname;
   const fields = changedFields(plan.changes);
+  if (plan.op.earlyAccess) plan.warnings.unshift(earlyAccessWarning(plan.op.earlyAccess));
 
   if (!confirm) {
     ctx.pending.remember(hash, target, base);

@@ -32,6 +32,10 @@ export interface OpLogEntry {
   count?: number;
   /** Outcome detail, e.g. a timed-out delete verified by a follow-up read. */
   note?: string;
+  /** Set on every line when the server runs against an early-access tenant. */
+  channel?: "early-access";
+  /** The op is new or changed on early-access tenants. */
+  earlyAccess?: "new" | "changed";
 }
 
 export interface OperationLogOptions {
@@ -39,18 +43,22 @@ export interface OperationLogOptions {
   now?: () => Date;
   /** Called once if the log cannot be written; defaults to a stderr warning. */
   onError?: (err: Error) => void;
+  /** Stamped on every line (early_access: true). */
+  channel?: "early-access";
 }
 
 export class OperationLog {
   readonly #dir: string;
   readonly #now: () => Date;
   readonly #onError: (err: Error) => void;
+  readonly #channel?: "early-access";
   #warned = false;
   #dirReady = false;
 
   constructor(opts: OperationLogOptions) {
     this.#dir = opts.dir;
     this.#now = opts.now ?? (() => new Date());
+    this.#channel = opts.channel;
     this.#onError =
       opts.onError ?? ((err) => console.error(`webexccconfig-mcp: cannot write operation log in ${this.#dir}: ${err.message}`));
   }
@@ -75,7 +83,7 @@ export class OperationLog {
   /** Appends one entry. Returns false (after reporting once) if the log could not be written. */
   record(entry: OpLogEntry): boolean {
     const now = this.#now();
-    const line = JSON.stringify({ ts: now.toISOString(), ...entry }) + "\n";
+    const line = JSON.stringify({ ts: now.toISOString(), ...(this.#channel ? { channel: this.#channel } : {}), ...entry }) + "\n";
     try {
       if (!this.#dirReady) {
         mkdirSync(this.#dir, { recursive: true, mode: 0o700 });

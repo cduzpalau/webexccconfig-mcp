@@ -1,4 +1,4 @@
-# v2 architecture (2.3)
+# v2 architecture (2.4)
 
 ## Purpose
 webexccconfig-mcp fills the gaps in Cisco's official Webex Contact Center MCP server. It covers the
@@ -112,6 +112,42 @@ The two APIs differ in ways the registry and tools absorb:
   create a person while answering with an error. Updates re-read the record after a 206, or after an error or
   timeout on the Webex API, and report which requested fields took effect. A failed create looks the person
   up by the `createLookup` query (`email`).
+
+## Early-access tenants (2.4)
+Tenants in Cisco's early-access program use the same hosts, but some APIs differ there: new operations, and
+changed parameters, bodies or responses on existing ones. `early_access: true` in config selects their API
+definitions.
+
+**Specs.** The beta developer portal (`developer-portal-intb.ciscospark.com`) embeds the full spec, the same way
+developer.webex.com does, so `fetch-spec.ts` snapshots it unchanged into `apireference/openapi/early-access/`. Its
+configuration and flows sections are twins of the stable ones (`SectionSpec.channel`). People, licenses and roles
+have no twin and stay stable.
+
+**Overlay.** The generator builds the registry twice, stable and early access, with the same overrides, and
+compares them with prose (descriptions, summaries, examples) stripped:
+- An early-access op with no stable op of the same kind and name is tagged `earlyAccess: "new"`.
+- One whose path, params, body or response schema differs is tagged `"changed"`.
+- Only resources that differ go into `src/registry/early-access/` (`RESOURCES_EA`, their schema docs and
+  `REMOVED_EA`), so the overlay stays small instead of being a second full registry.
+- `manifest.json` lists every new, changed and removed op. Each generation compares it with the previous one
+  and reports what graduated to stable (it left the overlay, and stable now has the op), what is new, and what
+  was withdrawn (in neither spec). A withdrawn op stops generation until `--allow-withdrawn`.
+
+**Runtime.** `src/registry-select.ts` returns the stable registry, or, for early access, stable with each
+overlay entry replacing its stable version (and `REMOVED_EA` dropped). The catalog and `describe-resource`'s
+schema loaders come from that selection (`ToolContext.schemas`), so no tool knows about channels.
+Early-access ops surface in three places:
+- `earlyAccess` markers in tool results
+- a warning first in the dry-run of a write through one (`execute()` and bulk delete)
+- an error hint added in `callApi`
+
+The operation log stamps `channel` on every line (an `OperationLog` option) and `earlyAccess` on the op's lines.
+The write pipeline itself is unchanged: confirm, stale check, snapshot and log apply to every write.
+
+**Graduation** needs no hand edit. The stable spec is the reference: once Cisco releases an op to every tenant,
+the refreshed stable snapshot matches the early-access one, the op drops out of the overlay, and stable tenants
+get it in the same release. Both channels must be refreshed together; otherwise a recent stable change would show
+up as an early-access difference.
 
 ## Write pipeline
 Every write goes through the same steps:

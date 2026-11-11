@@ -73,6 +73,8 @@ export interface AppConfig {
   bulkConcurrency: number;
   /** Tool responses larger than this are trimmed, with a hint to page or select attributes. */
   maxResponseChars: number;
+  /** The tenant is on Cisco's early-access program: use the early-access API definitions. */
+  earlyAccess: boolean;
   audio: AudioConfig;
   /** Path of the YAML file that was loaded, if any. */
   configPath?: string;
@@ -105,6 +107,7 @@ const fileSchema = z
     request_timeout_ms: z.number().int().positive().max(300_000).optional(),
     bulk_concurrency: z.number().int().min(1).max(10).optional(),
     max_response_chars: z.number().int().min(2_000).max(1_000_000).optional(),
+    early_access: z.boolean().optional(),
     audio: z
       .object({
         voice: z.string().min(1).optional(),
@@ -218,6 +221,7 @@ export function resolveConfig(raw: unknown, opts: LoadOptions & { configPath?: s
     requestTimeoutMs: file.request_timeout_ms ?? 30_000,
     bulkConcurrency: file.bulk_concurrency ?? 4,
     maxResponseChars: file.max_response_chars ?? 50_000,
+    earlyAccess: file.early_access ?? envFlag(env.WXCC_EARLY_ACCESS, "WXCC_EARLY_ACCESS"),
     audio: {
       voice: audio.voice,
       ffmpegPath: audio.ffmpeg_path ?? "ffmpeg",
@@ -252,6 +256,14 @@ export function normaliseBaseUrl(input: string, name = "base_url"): string {
 
 function expandHome(p: string, home: string): string {
   return p === "~" ? home : p.startsWith("~/") ? join(home, p.slice(2)) : p;
+}
+
+/** "1"/"true" → true, "0"/"false"/unset → false; anything else is a config error. */
+function envFlag(v: string | undefined, name: string): boolean {
+  const s = emptyToUndefined(v)?.toLowerCase();
+  if (s === undefined || s === "0" || s === "false") return false;
+  if (s === "1" || s === "true") return true;
+  throw new ConfigError(`${name} must be 1, 0, true or false`);
 }
 
 function emptyToUndefined(v: string | undefined): string | undefined {

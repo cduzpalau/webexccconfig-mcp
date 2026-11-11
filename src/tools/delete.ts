@@ -19,6 +19,7 @@ import {
   buildQuery,
   callApi,
   checkWebexOrg,
+  earlyAccessWarning,
   isObject,
   jsonResult,
   readCurrent,
@@ -297,6 +298,7 @@ export async function bulkDelete(ctx: ToolContext, tool: string, args: BulkDelet
       delete: targets.map((t) => ({ id: t.id, ...(nameOf(t.record) ? { name: nameOf(t.record) } : {}) })),
       ...(skipped.length ? { skipped: skippedOut } : {}),
       warnings: [
+        ...(op.earlyAccess ? [earlyAccessWarning(op.earlyAccess)] : []),
         "each record is snapshotted, then deleted; a failure does not stop the others",
         ...(entry.key === "flow" ? ["deleting a published flow can take 30 s or more"] : []),
       ],

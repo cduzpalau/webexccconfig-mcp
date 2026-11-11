@@ -1,0 +1,296 @@
+[
+ {
+  "resource": "business-hours",
+  "op": "list",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/v2/business-hours"
+ },
+ {
+  "resource": "contact-service-queue",
+  "op": "action:reassign-agents",
+  "status": "changed",
+  "source": "POST /organization/{orgid}/v2/contact-service-queue/{id}/reassign-agents"
+ },
+ {
+  "resource": "contact-service-queue",
+  "op": "bulkPatch",
+  "status": "changed",
+  "source": "PATCH /organization/{orgid}/contact-service-queue/bulk"
+ },
+ {
+  "resource": "contact-service-queue",
+  "op": "bulkSave",
+  "status": "changed",
+  "source": "POST /organization/{orgid}/contact-service-queue/v2/bulk"
+ },
+ {
+  "resource": "contact-service-queue",
+  "op": "create",
+  "status": "changed",
+  "source": "POST /organization/{orgid}/v2/contact-service-queue"
+ },
+ {
+  "resource": "contact-service-queue",
+  "op": "get",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/v2/contact-service-queue/{id}"
+ },
+ {
+  "resource": "contact-service-queue",
+  "op": "list",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/v2/contact-service-queue"
+ },
+ {
+  "resource": "contact-service-queue",
+  "op": "update",
+  "status": "changed",
+  "source": "PUT /organization/{orgid}/v2/contact-service-queue/{id}"
+ },
+ {
+  "resource": "contact-service-queue",
+  "op": "view:by-skill-profile-id",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/contact-service-queue/by-skill-profile-id/{id}"
+ },
+ {
+  "resource": "contact-service-queue",
+  "op": "view:by-user-id-agent-based-queues",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/v2/contact-service-queue/by-user-id/{userid}/agent-based-queues"
+ },
+ {
+  "resource": "contact-service-queue",
+  "op": "view:by-user-id-skill-based-queues",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/v2/contact-service-queue/by-user-id/{userid}/skill-based-queues"
+ },
+ {
+  "resource": "contact-service-queue",
+  "op": "view:by-user-id-team-based-queues",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/v2/contact-service-queue/by-user-id/{userid}/team-based-queues"
+ },
+ {
+  "resource": "desktop-layout",
+  "op": "bulkSave",
+  "status": "changed",
+  "source": "POST /organization/{orgid}/desktop-layout/bulk"
+ },
+ {
+  "resource": "desktop-layout",
+  "op": "create",
+  "status": "changed",
+  "source": "POST /organization/{orgid}/desktop-layout"
+ },
+ {
+  "resource": "desktop-layout",
+  "op": "get",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/desktop-layout/{id}"
+ },
+ {
+  "resource": "desktop-layout",
+  "op": "list",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/v2/desktop-layout"
+ },
+ {
+  "resource": "desktop-layout",
+  "op": "update",
+  "status": "changed",
+  "source": "PUT /organization/{orgid}/desktop-layout/{id}"
+ },
+ {
+  "resource": "desktop-profile",
+  "op": "bulkSave",
+  "status": "changed",
+  "source": "POST /organization/{orgid}/agent-profile/bulk"
+ },
+ {
+  "resource": "desktop-profile",
+  "op": "create",
+  "status": "changed",
+  "source": "POST /organization/{orgid}/agent-profile"
+ },
+ {
+  "resource": "desktop-profile",
+  "op": "get",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/agent-profile/{id}"
+ },
+ {
+  "resource": "desktop-profile",
+  "op": "list",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/v2/agent-profile"
+ },
+ {
+  "resource": "desktop-profile",
+  "op": "update",
+  "status": "changed",
+  "source": "PUT /organization/{orgid}/agent-profile/{id}"
+ },
+ {
+  "resource": "entry-point",
+  "op": "action:purge-inactive",
+  "status": "changed",
+  "source": "POST /organization/{orgid}/entry-point/purge-inactive-entities"
+ },
+ {
+  "resource": "entry-point",
+  "op": "bulkSave",
+  "status": "changed",
+  "source": "POST /organization/{orgid}/entry-point/bulk"
+ },
+ {
+  "resource": "entry-point",
+  "op": "create",
+  "status": "changed",
+  "source": "POST /organization/{orgid}/entry-point"
+ },
+ {
+  "resource": "entry-point",
+  "op": "get",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/entry-point/{id}"
+ },
+ {
+  "resource": "entry-point",
+  "op": "list",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/v2/entry-point"
+ },
+ {
+  "resource": "entry-point",
+  "op": "patch",
+  "status": "new",
+  "source": "PATCH /organization/{orgid}/entry-point/{id}"
+ },
+ {
+  "resource": "entry-point",
+  "op": "references",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/entry-point/{id}/incoming-references"
+ },
+ {
+  "resource": "entry-point",
+  "op": "update",
+  "status": "changed",
+  "source": "PUT /organization/{orgid}/entry-point/{id}"
+ },
+ {
+  "resource": "holiday-list",
+  "op": "list",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/v2/holiday-list"
+ },
+ {
+  "resource": "multimedia-profile",
+  "op": "action:purge-inactive",
+  "status": "changed",
+  "source": "POST /organization/{orgid}/multimedia-profile/purge-inactive-entities"
+ },
+ {
+  "resource": "multimedia-profile",
+  "op": "bulkSave",
+  "status": "changed",
+  "source": "POST /organization/{orgid}/multimedia-profile/bulk"
+ },
+ {
+  "resource": "multimedia-profile",
+  "op": "create",
+  "status": "changed",
+  "source": "POST /organization/{orgid}/multimedia-profile"
+ },
+ {
+  "resource": "multimedia-profile",
+  "op": "get",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/multimedia-profile/{id}"
+ },
+ {
+  "resource": "multimedia-profile",
+  "op": "list",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/v2/multimedia-profile"
+ },
+ {
+  "resource": "multimedia-profile",
+  "op": "references",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/multimedia-profile/{id}/incoming-references"
+ },
+ {
+  "resource": "multimedia-profile",
+  "op": "update",
+  "status": "changed",
+  "source": "PUT /organization/{orgid}/multimedia-profile/{id}"
+ },
+ {
+  "resource": "outdial-ani",
+  "op": "list",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/v2/outdial-ani"
+ },
+ {
+  "resource": "overrides",
+  "op": "bulkSave",
+  "status": "changed",
+  "source": "POST /organization/{orgid}/overrides/bulk"
+ },
+ {
+  "resource": "overrides",
+  "op": "create",
+  "status": "changed",
+  "source": "POST /organization/{orgid}/overrides"
+ },
+ {
+  "resource": "overrides",
+  "op": "get",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/overrides/{id}"
+ },
+ {
+  "resource": "overrides",
+  "op": "list",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/v2/overrides"
+ },
+ {
+  "resource": "overrides",
+  "op": "update",
+  "status": "changed",
+  "source": "PUT /organization/{orgid}/overrides/{id}"
+ },
+ {
+  "resource": "skill-profile",
+  "op": "list",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/v2/skill-profile"
+ },
+ {
+  "resource": "team",
+  "op": "list",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/v2/team"
+ },
+ {
+  "resource": "user",
+  "op": "list",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/v2/user"
+ },
+ {
+  "resource": "user",
+  "op": "view:by-ci-user-id-desktop-login",
+  "status": "new",
+  "source": "GET /organization/{orgid}/v2/user/by-ci-user-id/{id}/desktop-login"
+ },
+ {
+  "resource": "user-profile",
+  "op": "list",
+  "status": "changed",
+  "source": "GET /organization/{orgid}/v3/user-profile"
+ }
+]

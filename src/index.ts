@@ -41,6 +41,7 @@ async function main(): Promise<void> {
   await server.connect(new StdioServerTransport());
   console.error(
     `${SERVER_NAME} ${SERVER_VERSION} on stdio: ${config.baseUrl}, mode ${config.mode}` +
+      (config.earlyAccess ? ", early access" : "") +
       (config.configPath ? `, config ${config.configPath}` : ", no config file (env only)"),
   );
 }

@@ -7,6 +7,9 @@
  * creates are named wxcc_ext_smoke_*, and leftovers from earlier runs are swept afterwards.
  * Every write goes through the real tools (dry-run, then confirm). Webex people get throwaway
  * addresses from throwawaymail.app (no sign-up; mailboxes expire after 10 minutes).
+ *
+ * Early-access tenants: add WXCC_EARLY_ACCESS=1 and list the org in WXCC_EA_SANDBOX_ORG_IDS too.
+ * Every test then runs against the early-access registry, plus an early-access-only check.
  */
 import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -68,6 +71,10 @@ describe.skipIf(!LIVE)("live smoke (sandbox)", () => {
     const allowed = (process.env.WXCC_SANDBOX_ORG_IDS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     if (!allowed.includes(config.orgId)) {
       throw new Error("refusing to run: the configured org id is not listed in WXCC_SANDBOX_ORG_IDS");
+    }
+    const eaAllowed = (process.env.WXCC_EA_SANDBOX_ORG_IDS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    if (config.earlyAccess && !eaAllowed.includes(config.orgId)) {
+      throw new Error("refusing to run: early_access is on but the org id is not listed in WXCC_EA_SANDBOX_ORG_IDS");
     }
     const tokens = StaticTokenProvider.fromEnv();
     token = await tokens.getToken();
@@ -403,6 +410,45 @@ describe.skipIf(!LIVE)("live smoke (sandbox)", () => {
     for (const id of [p1, p2]) created.splice(created.findIndex((c) => c.id === id), 1);
     expect((await call("wxcc-ext-get", { resource: "person", id: p1 })).text).toMatch(/^not found/);
   }, 180_000);
+
+  it("early access: shows early-access ops, PATCHes an entry point and restores it", async () => {
+    if (!config.earlyAccess) return;
+    const types = (await call("wxcc-ext-list-resource-types", {})).json();
+    expect(types.channel).toBe("early-access");
+    const withEa = (types.resources as Array<{ key: string; earlyAccess?: string[] }>).filter((r) => r.earlyAccess?.length);
+    expect(withEa.length).toBeGreaterThan(0);
+
+    // The desktop-login view exists on early-access tenants. It only answers for the token's own user,
+    // and only when that user is an agent, so a 403 with the API's reason also proves it is there.
+    const me = (await call("wxcc-ext-get", { resource: "person", view: "me" })).json() as { id: string };
+    const ciUserId = Buffer.from(me.id, "base64").toString().split("/").pop()!;
+    const login = await call("wxcc-ext-get", { resource: "user", id: ciUserId, view: "by-ci-user-id-desktop-login" });
+    if (login.isError) expect(login.text).toMatch(/^forbidden: (User is not eligible|Desktop login configuration)/);
+    const ep = withEa.find((r) => r.key === "entry-point");
+    if (!ep) return; // entry-point deferred by config
+    const list = await call("wxcc-ext-list", { resource: "entry-point", pageSize: 1 });
+    expect(list.isError, list.text).toBe(false);
+    const first = list.json().data[0] as { id: string } | undefined;
+    if (!first) return;
+    const before = (await call("wxcc-ext-get", { resource: "entry-point", id: first.id })).json() as Record<string, unknown>;
+    const original = (before.description as string | undefined) ?? "";
+    restores.push(async () => {
+      const now = (await call("wxcc-ext-get", { resource: "entry-point", id: first.id })).json() as { description?: string };
+      if ((now.description ?? "") !== original) await apply("wxcc-ext-update", { resource: "entry-point", id: first.id, changes: { description: original } });
+    });
+    const args = { resource: "entry-point", id: first.id, changes: { description: `${PREFIX}patch` } };
+    const dry = await call("wxcc-ext-update", args);
+    expect(dry.isError, dry.text).toBe(false);
+    expect(dry.json().summary).toMatch(/\(PATCH\)$/);
+    expect(dry.json().warnings[0]).toMatch(/^early-access API \(new on early-access tenants\)/);
+    const res = await call("wxcc-ext-update", { ...args, confirm: dry.json().confirm });
+    expect(res.isError, res.text).toBe(false);
+    const after = (await call("wxcc-ext-get", { resource: "entry-point", id: first.id })).json() as Record<string, unknown>;
+    expect(after.description).toBe(`${PREFIX}patch`);
+    expect(after.name).toBe(before.name); // PATCH changed only the description
+    await apply("wxcc-ext-update", { resource: "entry-point", id: first.id, changes: { description: original } });
+    expect(((await call("wxcc-ext-get", { resource: "entry-point", id: first.id })).json() as { description?: string }).description ?? "").toBe(original);
+  }, 90_000);
 
   it("reads singletons without an id", async () => {
     for (const resource of ["organization-setting", "tenant-configuration"]) {
